@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4 (beta)
+
+- The download buttons on the Setup page are now always visible, also for finished steps
+- A step that has to wait for another one shows a greyed-out button instead of none
+
 ## 0.3.3 (beta)
 
 - Setup shows one big button for the next thing you need, and says what each part is and how it gets installed

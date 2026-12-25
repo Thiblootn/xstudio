@@ -61,10 +61,6 @@ class HomePage(Page):
         super().__init__("Setup", "XStudio checks this PC and helps you install what is missing.")
         self.ctx = ctx
         self.states = {step: Status(MISSING, "Not checked yet") for step in environment.STEPS}
-        self.show_all = False
-        self.btn_all = button("Show downloads", self._toggle_all)
-        self.btn_all.setToolTip("Show the install buttons of the finished steps too")
-        self.head.addWidget(self.btn_all, 0, Qt.AlignTop)
         self.btn_check = button("Check again", self.check)
         self.head.addWidget(self.btn_check, 0, Qt.AlignTop)
 
@@ -100,27 +96,30 @@ class HomePage(Page):
         self.checker.run()
 
     def _buttons(self, step: str, state: str) -> list[QPushButton]:
-        """What a step offers. Finished steps only show theirs after Show downloads."""
+        """What a step offers. Always something, so everyone can see where each part comes from."""
         if state == CHECKING:
             return []
         done = state == OK
-        update = [button("Update xtool", self._update_xtool)] if step == "xtool" and done else []
-        if done and not self.show_all:
-            return update
         kind = "" if done else "Primary"
         linux_ready = self.states["wsl"].state == OK
         tools_ready = self.states["xtool"].state == OK
         install = "Install again" if done else "Install"
+
+        def after(ready: bool, first: str, b: QPushButton) -> QPushButton:
+            b.setEnabled(ready)
+            b.setToolTip("" if ready else f"Install {first} first")
+            return b
         if step == "wsl":
             if not linux_side_works(self.ctx.cfg):
                 return [button("Use WSL", self.use_wsl.emit, kind)]
             return [button("Repair", self._repair_wsl, kind)] if state == BROKEN \
                 else [button(install, self._install_wsl, kind)]
         if step == "xtool":
-            return update + ([button(install, self._install_tools, kind)] if linux_ready else [])
+            return [button("Update xtool", self._update_xtool)] if done \
+                else [after(linux_ready, "WSL", button(install, self._install_tools, kind))]
         if step == "sdk":
-            return [button("Download Xcode", self._xcode)] + (
-                [button("Choose .xip", self._install_sdk, kind)] if tools_ready else [])
+            return [button("Download Xcode", self._xcode),
+                    after(tools_ready, "Swift and xtool", button("Choose .xip", self._install_sdk, kind))]
         if step == "itunes":
             return [button("Install driver", self._driver, kind)] if state == BROKEN \
                 else [button(install, self._itunes, kind)]
@@ -151,11 +150,6 @@ class HomePage(Page):
         if self.states[step].state == BROKEN:
             return {"wsl": "Repair WSL", "itunes": "Install driver"}.get(step, self.NEXT[step])
         return self.NEXT[step]
-
-    def _toggle_all(self) -> None:
-        self.show_all = not self.show_all
-        self.btn_all.setText("Hide downloads" if self.show_all else "Show downloads")
-        self._draw_rows()
 
     def _draw_rows(self) -> None:
         for name, st in self.states.items():

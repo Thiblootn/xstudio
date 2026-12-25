@@ -120,10 +120,20 @@ def test_every_missing_part_can_be_installed(window, monkeypatch):
         assert buttons(window, step), step
         window.home._status(step, Status("ok", "Installed"))
     assert called == ["_install_wsl", "_install_tools", "_xcode", "_itunes", "_altserver"]
-    assert not window.home.btn_next.isVisible() and not buttons(window, "altserver")
-    window.home.btn_all.click()
+    assert not window.home.btn_next.isVisible()
     assert all(buttons(window, step) for step in STEPS)
     assert "Update xtool" in buttons(window, "xtool")
+
+
+def test_steps_that_must_wait_show_a_disabled_button(window):
+    for step in STEPS:
+        window.home._status(step, Status("missing", "Not installed"))
+    tools, xip = (window.home.rows[s].actions for s in ("xtool", "sdk"))
+    assert not tools.itemAt(0).widget().isEnabled() and not xip.itemAt(1).widget().isEnabled()
+    window.home._status("wsl", Status("ok", "Ubuntu"))
+    assert tools.itemAt(0).widget().isEnabled() and not xip.itemAt(1).widget().isEnabled()
+    window.home._status("xtool", Status("ok", "x"))
+    assert xip.itemAt(1).widget().isEnabled()
 
 
 def test_wrong_linux_side_has_a_way_back(window, monkeypatch):
