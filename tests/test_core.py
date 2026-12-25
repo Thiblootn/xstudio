@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sys
 
 import pytest
 from PySide6.QtGui import QColor, QImage
@@ -125,4 +126,5 @@ def test_update_scripts_are_lf_and_valid():
     for name in ("install-xtool.sh", "update-xtool.sh"):
         path = Path("xstudio/assets") / name
         assert b"\r" not in path.read_bytes(), f"{name} must use LF line endings"
-        subprocess.run(["bash", "-n", str(path)], check=True)
+        if not sys.platform.startswith("win"):  # there, bash is WSL and may have no Linux installed
+            subprocess.run(["bash", "-n", str(path)], check=True)

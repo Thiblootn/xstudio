@@ -12,8 +12,8 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Check that the tag matches the version
@@ -33,12 +33,15 @@ jobs:
       - name: Start the packaged app
         run: |
           $p = Start-Process dist/XStudio/XStudio.exe -ArgumentList '--self-test' -PassThru
+          $null = $p.Handle  # without this, ExitCode stays empty
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'The app did not finish its self-test' }
           if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
       - name: Build the installer
         run: |
           choco install innosetup --no-progress -y
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" packaging\installer.iss
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw 'Inno Setup was not found' }
+          & $iscc.FullName "/DAppVersion=$env:VERSION" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Install, start and uninstall
         run: |
