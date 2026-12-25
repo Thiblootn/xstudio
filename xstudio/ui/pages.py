@@ -4,19 +4,20 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
-from .. import __version__, deploy, environment, terminal, xtool
+from .. import __version__, deploy, environment, phone, terminal, theme, xtool
 from ..config import DEFAULTS, linux_side_works
 from ..context import AppContext
 from ..environment import BROKEN, CHECKING, MISSING, OK, Status
-from .widgets import ClickCard, ComboBox, Page, SetupRow, SpinBox, button, card, label, rounded
+from .widgets import ClickCard, ComboBox, Page, SetupRow, SpinBox, button, card, icon_pixmap, label, rounded
 
 UDID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{25,40}")
 LINKS = {
@@ -341,6 +342,14 @@ class ProjectsPage(Page):
 # ---------------------------------------------------------------------------
 class BuildPage(Page):
     go_projects = Signal()
+    looked = Signal(object, object)  # InstallWatch, list of phones or None when they could not be read
+
+    WATCH = {
+        phone.NO_PHONE: ("checking", "Waiting for your iPhone. Connect it with a cable and unlock it."),
+        phone.UNREADABLE: ("checking", "XStudio cannot look at your iPhone right now. Unlock it, and tap Trust if it asks."),
+        phone.WAITING: ("checking", "Your iPhone is connected. Waiting until the app is on it."),
+        phone.OLD_COPY: ("checking", "Your iPhone still has the previous copy. Waiting for the new one."),
+    }
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__("Build")
@@ -406,6 +415,17 @@ class BuildPage(Page):
             line.addWidget(label(text, "", wrap=True), 1)
             sl.addLayout(line)
         rl.addWidget(self.steps)
+        self.live = QWidget()
+        self.live.setObjectName("Plain")
+        ll = QHBoxLayout(self.live)
+        ll.setContentsMargins(0, 6, 0, 4)
+        ll.setSpacing(12)
+        self.live_icon = label("")
+        self.live_icon.setFixedSize(22, 22)
+        self.live_text = label("", "", wrap=True)
+        ll.addWidget(self.live_icon, 0, Qt.AlignTop)
+        ll.addWidget(self.live_text, 1)
+        rl.addWidget(self.live)
         rr = QHBoxLayout()
         rr.addWidget(button("Copy path", lambda: QGuiApplication.clipboard().setText(self.ipa)))
         rr.addWidget(button("Show file", lambda: deploy.show_in_folder(self.ipa)))
@@ -424,6 +444,12 @@ class BuildPage(Page):
         self.body.addStretch(1)
 
         self.ipa = ""
+        self.watch: phone.InstallWatch | None = None
+        self._looking = False
+        self.watch_timer = QTimer(self)
+        self.watch_timer.setInterval(3000)
+        self.watch_timer.timeout.connect(self._look)
+        self.looked.connect(self._looked)
         ctx.project_changed.connect(lambda _p: self.refresh())
         ctx.busy_changed.connect(self._busy)
         ctx.runner.finished.connect(self._finished)
@@ -435,6 +461,7 @@ class BuildPage(Page):
         self.main.setVisible(has)
         self.empty.setVisible(not has)
         self.result.hide()
+        self._stop_watch()
         self.title.setText(os.path.basename(os.path.normpath(path)) if has else "Build")
         self.subtitle.setText(os.path.normpath(path) if has else "")
         if has:
@@ -476,8 +503,54 @@ class BuildPage(Page):
 
     def _start(self, install: bool) -> None:
         self.result.hide()
+        self._stop_watch()
         if self.ctx.runner.run(xtool.build(self.config.currentText() == "Release", ipa=True), cwd=self.ctx.project):
             self._install = "install" if install else "build"
+            if install:  # look before the installation too, to know what was already there
+                self.watch = phone.InstallWatch(deploy.bundle_id(self.ctx.project))
+                self._look()
+
+    # is it on the phone yet? --------------------------------------------------
+    def _stop_watch(self) -> None:
+        self.watch = None
+        self.watch_timer.stop()
+        self.live.hide()
+
+    def _look(self) -> None:
+        if self._looking or not self.watch:
+            return
+        self._looking = True
+        watch = self.watch
+
+        def work() -> None:
+            try:
+                phones = phone.look(watch.bundle_id)
+            except phone.PhoneError:
+                phones = None
+            try:
+                self.looked.emit(watch, phones)
+            except RuntimeError:
+                pass  # XStudio was closed meanwhile
+        threading.Thread(target=work, daemon=True).start()
+
+    def _looked(self, watch, phones) -> None:
+        self._looking = False
+        if watch is not self.watch:
+            return
+        state = phone.UNREADABLE if phones is None else watch.update(phones)
+        if state == phone.DONE:
+            self.watch_timer.stop()
+            self.steps.hide()
+            self.result_title.setText(f"{self.title.text()} is on your iPhone")
+            self._show_live("ok", f"Installed on {watch.phone}. Open it there. Does it not open the first time? Trust your Apple ID in "
+                                  "Settings > General > VPN & Device Management, and turn on Developer Mode in Privacy & Security.")
+        else:
+            self._show_live(*self.WATCH[state])
+
+    def _show_live(self, icon: str, text: str) -> None:
+        self.live_icon.setPixmap(icon_pixmap(icon, theme.GOOD if icon == "ok" else theme.MUTED, 22))
+        self.live_text.setText(text)
+        self.live.show()
 
     def _build(self) -> None:
         self._start(False)
@@ -488,9 +561,11 @@ class BuildPage(Page):
     def _finished(self, code: int) -> None:
         mode, self._install = self._install, ""
         if not mode or code != 0:
+            self._stop_watch()
             return
         self.ipa = deploy.newest_ipa(self.ctx.project)
         if not self.ipa:
+            self._stop_watch()
             self.ctx.notify("No app file was found", "The build finished without an .ipa. The console shows the details.")
             return
         size = os.path.getsize(self.ipa) / 1024
@@ -505,9 +580,13 @@ class BuildPage(Page):
                     os.startfile(exe)  # type: ignore[attr-defined]
                 else:
                     self.steps.hide()
+                    self._stop_watch()
                     self.ctx.notify("AltServer was not found", "Install it from Setup, or set its path in Settings. Your app is built and ready.")
             self.result_title.setText("Your app is built. Now put it on your iPhone")
         self.result.show()
+        if self.watch:
+            self._look()
+            self.watch_timer.start()
 
 
 # ---------------------------------------------------------------------------
