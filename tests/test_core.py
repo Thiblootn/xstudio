@@ -29,9 +29,9 @@ def test_wsl_paths():
 
 def test_wsl_command_quotes_spaces():
     cfg = Config()
-    program, args, _ = CommandRunner(cfg)._wrap(xtool.build(ipa=True), r"C:\my app")
+    program, args, _ = CommandRunner(cfg)._wrap(["new", "A b"], r"C:\my app")
     assert program == "wsl.exe"
-    assert args == ["-d", "Ubuntu", "--exec", "bash", "-lc", "cd '/mnt/c/my app' && xtool dev build --ipa"]
+    assert args == ["-d", "Ubuntu", "--exec", "bash", "-lc", "cd '/mnt/c/my app' && xtool new 'A b'"]
 
 
 def test_commands_never_block_or_prompt():
@@ -176,3 +176,12 @@ def test_scripts_fit_in_a_windows_command_line(monkeypatch):
     for command, name in zip(sent, ("update-xtool.sh", "install-xtool.sh")):
         assert len(command) < 7800 and ";" not in command and '"' not in command and "%" not in command
         assert base64.b64decode(command.split()[1]) == (terminal.ASSETS / name).read_bytes()
+
+
+def test_builds_travel_with_their_script():
+    runner = CommandRunner(Config())
+    program, args, _ = runner._wrap(["dev", "build", "--ipa"], "C:\\my apps\\x")
+    assert args[-1].startswith("cd '/mnt/c/my apps/x' && ") and args[-1].endswith("build.sh xtool dev build --ipa")
+    assert len(args[-1]) < 8000 and '"' not in args[-1]
+    assert runner.pretty(["dev", "build", "--ipa"], "C:\\x") == "wsl.exe -d Ubuntu --exec bash -lc cd /mnt/c/x && xtool dev build --ipa"
+    assert "build.sh" not in runner._wrap(["devices"], "C:\\x")[1][-1]

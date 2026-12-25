@@ -8,8 +8,10 @@ wrap a command for WSL, native or custom execution.
 
 from __future__ import annotations
 
+import base64
 import re
 import shlex
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
@@ -17,6 +19,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 from .config import Config
 
 
+BUILD_SCRIPT = Path(__file__).resolve().parent / "assets" / "build.sh"
 _WIN_DRIVE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
 
 
@@ -94,6 +97,11 @@ class CommandRunner(QObject):
             inner = ""
             if cwd:
                 inner += f"cd {shlex.quote(win_to_wsl_path(cwd))} && "
+            if cwd and xtool_args[:2] in (["dev", "build"], ["dev", "run"]):
+                # The script travels along, because WSL may not see the drive XStudio is on.
+                code = base64.b64encode(BUILD_SCRIPT.read_bytes()).decode()
+                inner += (f"mkdir -p ~/.cache/xstudio && echo {code} | base64 -d > ~/.cache/xstudio/build.sh && "
+                          "bash ~/.cache/xstudio/build.sh ")
             inner += " ".join([shlex.quote(xtool)] + [shlex.quote(a) for a in xtool_args])
             args = []
             distro = (self.cfg["wsl_distro"] or "").strip()
@@ -132,7 +140,7 @@ class CommandRunner(QObject):
 
     def pretty(self, xtool_args: list[str], cwd: Optional[str]) -> str:
         program, args, _ = self._wrap(xtool_args, cwd)
-        return " ".join([program] + args)
+        return re.sub(r"mkdir -p ~/\.cache/xstudio && echo \S+ .*?/build\.sh && bash \S+ ", "", " ".join([program] + args))
 
     # ----------------------------------------------------------------- run
     def run(self, xtool_args: list[str], cwd: Optional[str] = None) -> bool:
@@ -143,7 +151,7 @@ class CommandRunner(QObject):
         program, args, native_cwd = self._wrap(xtool_args, cwd)
 
         self.stopped = False
-        self.started.emit(" ".join([program] + args))
+        self.started.emit(self.pretty(xtool_args, cwd))
         mount = self.mount(cwd, *xtool_args)
         if mount:
             # Its errors stay silent: the command itself tells whether the drive can be read.
