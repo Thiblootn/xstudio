@@ -152,3 +152,27 @@ def test_update_scripts_are_lf_and_valid():
         assert b"\r" not in path.read_bytes(), f"{name} must use LF line endings"
         if not sys.platform.startswith("win"):  # there, bash is WSL and may have no Linux installed
             subprocess.run(["bash", "-n", str(path)], check=True)
+
+
+def test_drives_that_wsl_may_miss():
+    from xstudio.runner import drives_in
+    assert drives_in("/mnt/e/Tools/Xcode.xip", "F:\\apps\\x", "C:\\x", "/mnt/c/x", "/mnt/wsl/x", "sdk", None) == ["e", "f"]
+    assert drives_in("https://x", "--no-wait", "/home/me") == []
+
+
+def test_unreadable_drive_is_explained():
+    from xstudio.hints import explain
+    for text in ("Error: Could not read file or directory at path '/mnt/e/a/Xcode_27.3.xip'.",
+                 "bash: line 1: cd: /mnt/e/App: No such file or directory"):
+        assert "C: drive" in explain(text)[1]
+
+
+def test_scripts_fit_in_a_windows_command_line(monkeypatch):
+    import base64
+    from xstudio import terminal
+    sent = []
+    monkeypatch.setattr(terminal, "linux", lambda _c, command: sent.append(command) or True)
+    assert terminal.update_xtool(Config()) and terminal.install_toolchain(Config())
+    for command, name in zip(sent, ("update-xtool.sh", "install-xtool.sh")):
+        assert len(command) < 7800 and ";" not in command and '"' not in command and "%" not in command
+        assert base64.b64decode(command.split()[1]) == (terminal.ASSETS / name).read_bytes()
