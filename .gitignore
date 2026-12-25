@@ -1,0 +1,12 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+*.log
+*.ipa
+*.xip
+TestApp/
+*-rapport.txt
+packaging/version_info.txt

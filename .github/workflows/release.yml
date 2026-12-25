@@ -1,0 +1,63 @@
+# Push a tag such as v0.3.0 to build and publish a release.
+name: Release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check that the tag matches the version
+        run: |
+          $v = python -c "import xstudio; print(xstudio.__version__)"
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $v" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - name: Set the update source
+        run: |
+          "REPO = `"$env:GITHUB_REPOSITORY`"" | Set-Content xstudio/build_info.py -Encoding utf8NoBOM
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Test
+        run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: pyinstaller --noconfirm packaging/xstudio.spec
+      - name: Start the packaged app
+        run: |
+          $p = Start-Process dist/XStudio/XStudio.exe -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'The app did not finish its self-test' }
+          if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
+      - name: Build the installer
+        run: |
+          choco install innosetup --no-progress -y
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+      - name: Install, start and uninstall
+        run: |
+          $dir = "$env:RUNNER_TEMP\xs"
+          Start-Process dist/XStudio-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait
+          Get-Process XStudio -ErrorAction SilentlyContinue | Stop-Process -Force
+          $p = Start-Process "$dir\XStudio.exe" -ArgumentList '--self-test' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'The installed app does not start' }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT' -Wait
+      - name: Portable zip and checksums
+        run: |
+          Compress-Archive dist/XStudio dist/XStudio-portable.zip
+          Get-ChildItem dist/XStudio-Setup.exe, dist/XStudio-portable.zip | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content dist/SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = python packaging/release_notes.py $env:VERSION
+          $notes | Set-Content notes.md -Encoding utf8NoBOM
+          gh release create $env:GITHUB_REF_NAME dist/XStudio-Setup.exe dist/XStudio-portable.zip dist/SHA256SUMS.txt --title "XStudio $env:VERSION" --notes-file notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing failed' }

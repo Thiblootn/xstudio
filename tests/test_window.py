@@ -1,0 +1,101 @@
+import sys
+
+import pytest
+
+from xstudio import deploy, updater
+from xstudio.config import Config
+from xstudio.environment import STEPS, Status
+from xstudio.ui.main_window import MainWindow
+
+pytestmark = pytest.mark.skipif(sys.platform.startswith("win"), reason="uses a shell script as a stand-in for xtool")
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    monkeypatch.setattr("xstudio.config.CONFIG_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(deploy, "altserver_running", lambda: True)
+    project = tmp_path / "Demo App"
+    (project / "xtool").mkdir(parents=True)
+    (project / "xtool.yml").write_text("version: 1\nbundleID: com.example.demo\n")
+    fake = tmp_path / "xtool.sh"
+    fake.write_text('#!/bin/sh\n[ -f fail ] && { echo "a.swift:1:2: error: oops" >&2; exit 1; }\n'
+                    'printf "10%%\\r50%%\\r"; echo x > xtool/Demo.ipa; echo "100%"\n')
+    fake.chmod(0o755)
+    cfg = Config()
+    cfg.data.update(exec_mode="native", xtool_path=str(fake))
+    cfg.add_project("Demo", str(project))
+    win = MainWindow(cfg, auto_check=False)
+    win.show()
+    win.projects.open(str(project))
+    win.demo = project
+    yield win
+    win.close()
+
+
+def test_build_and_install(window, qtbot_loop):
+    window.build._to_phone()
+    qtbot_loop(lambda: window.build.result.isVisible())
+    assert window.build.ipa.endswith("Demo.ipa")
+    assert "50%" not in window.console.view.toPlainText()  # progress collapsed into one line
+    assert not window.console_holder.isVisible()
+    window.ctx.runner.run(["devices"])
+    qtbot_loop(lambda: not window.ctx.runner.is_running())
+    assert window.build._install == ""
+
+
+def test_failed_build_explains_itself(window, qtbot_loop):
+    (window.demo / "fail").write_text("")
+    window.build._build()
+    qtbot_loop(lambda: window.notice.isVisible())
+    assert "Swift code" in window.notice_title.text()
+    assert not window.build.result.isVisible()
+
+
+def test_setup_states(window):
+    for step in STEPS:
+        window.home._status(step, Status("ok", "x"))
+    assert window.home.hero_title.text() == "Everything is ready"
+    window.home._status("wsl", Status("broken", "Ubuntu does not start"))
+    assert window.home.rows["wsl"].actions.count() == 1
+
+
+def test_update_banner(window):
+    window._update_found(updater.Release("9.9.9", "n", "", "", ""))
+    assert window.update_box.isVisible()
+    window._update_failed("no network")
+    assert window.update_btn.text() == "Try again" and window.update_btn.isEnabled()
+
+
+def test_every_page_renders(window):
+    for i in range(5):
+        window.go(i)
+        assert not window.grab().isNull()
+
+
+def test_hiding_the_console_gives_the_page_its_space_back(window, qtbot_loop):
+    full = window.stack.height()
+    window.show_console(True)
+    qtbot_loop(lambda: window.stack.height() < full)
+    window.console.hide_me.emit()
+    qtbot_loop(lambda: window.stack.height() == full)
+
+
+def test_self_test_leaves_settings_alone(tmp_path):
+    """The build check once replaced the user's settings with the defaults."""
+    import os
+    import subprocess
+    folder = tmp_path / "XStudio"
+    folder.mkdir()
+    settings = folder / "settings.json"
+    settings.write_text('{"projects": [{"name": "Mine", "path": "/x"}]}')
+    result = subprocess.run([sys.executable, "run.py", "--self-test"], timeout=60,
+                            env={**os.environ, "APPDATA": str(tmp_path), "QT_QPA_PLATFORM": "offscreen"})
+    assert result.returncode == 0
+    assert "Mine" in settings.read_text()
+
+
+def test_xtool_row_offers_an_update(window):
+    window.home._status("xtool", Status("ok", "xtool 1.26.0"))
+    labels = [window.home.rows["xtool"].actions.itemAt(i).widget().text()
+              for i in range(window.home.rows["xtool"].actions.count())]
+    assert any("Update xtool" in t for t in labels)

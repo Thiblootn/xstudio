@@ -1,0 +1,11 @@
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]  # style sheets and sentences may be long
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
