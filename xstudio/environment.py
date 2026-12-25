@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 
 from . import deploy
+from .config import linux_side_works
 from .context import AppContext
 
 OK, MISSING, BROKEN, CHECKING = "ok", "missing", "broken", "checking"
@@ -70,6 +71,8 @@ class EnvironmentCheck:
             self.on_status(step, Status(CHECKING, "Checking"))
         if self.ctx.cfg["exec_mode"] == "wsl":
             self.ctx.capture_raw("wsl.exe", ["-l", "-q"], self._distros)
+        elif not linux_side_works(self.ctx.cfg):
+            self._fail_linux(Status(BROKEN, "XStudio is not set to use it"))
         else:
             self.on_status("wsl", Status(OK, f"Not used ({self.ctx.cfg['exec_mode']} mode)"))
             self._toolchain()

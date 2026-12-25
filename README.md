@@ -34,7 +34,17 @@ XStudio is a free, open-source Windows app around [xtool](https://github.com/xto
 ## Install
 
 1. Download **`XStudio-Setup.exe`** from the [latest release](../../releases/latest) and run it. You do not need administrator rights.
-2. Open XStudio and work through the **Setup** page from top to bottom.
+2. Open XStudio. The **Setup** page checks your PC and has a button for everything that is missing.
+
+The installer contains XStudio itself. The other parts are too big, or may not be redistributed, so Setup gets them for you:
+
+| Part | How it gets on your PC |
+|---|---|
+| WSL with Ubuntu | **Install** button |
+| Swift and xtool | **Install** button |
+| iOS SDK | **Download Xcode** opens Apple's site, where you sign in yourself. Then **Choose .xip** |
+| iTunes | **Install** button |
+| AltServer | **Download AltServer** button, then run the setup in the zip |
 
 ![The Setup page](docs/setup.png)
 

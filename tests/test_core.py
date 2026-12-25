@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtGui import QColor, QImage
 
 from xstudio import deploy, hints, updater, xtool
+from xstudio import config
 from xstudio.config import Config
 from xstudio.environment import MISSING, OK, parse_distros, parse_toolchain, pick_distro, error_code
 from xstudio.runner import CommandRunner, win_to_wsl_path
@@ -118,6 +119,29 @@ def test_broken_settings_do_not_crash(tmp_path, monkeypatch):
     assert cfg["cobweb_nodes"] == 80 and cfg["accent"] == "#112233" and "unknown" not in cfg.data
     path.write_text("{broken")
     assert Config.load()["exec_mode"] == "wsl"
+
+
+def test_a_linux_side_that_cannot_work_is_noticed():
+    works = config.linux_side_works
+    cfg = Config()
+    assert works(cfg, "win32")
+    cfg["exec_mode"] = "custom"
+    assert not works(cfg, "win32") and works(cfg, "linux")
+    cfg["exec_custom_prefix"] = "docker exec -i xtool"
+    assert works(cfg, "win32")
+    cfg["exec_custom_prefix"] = 'bad "quote'
+    assert not works(cfg, "win32")
+    cfg["exec_mode"] = "native"
+    assert not works(cfg, "win32")
+
+
+def test_a_broken_linux_side_is_repaired_at_start(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    works = config.linux_side_works
+    path.write_text('{"exec_mode": "custom", "last_project": "x"}')
+    monkeypatch.setattr("xstudio.config.CONFIG_PATH", path)
+    monkeypatch.setattr("xstudio.config.linux_side_works", lambda c: works(c, "win32"))
+    assert Config.load()["exec_mode"] == "wsl" and Config.load()["last_project"] == "x"
 
 
 def test_update_scripts_are_lf_and_valid():

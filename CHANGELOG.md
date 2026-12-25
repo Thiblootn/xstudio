@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 (beta)
+
+- Setup shows one big button for the next thing you need, and says what each part is and how it gets installed
+- **Show downloads** on the Setup page lists the install buttons for finished steps too
+- AltServer downloads directly, instead of opening its website
+- Fixed: scrolling through Settings could change *Where xtool runs* by accident, after which building failed. XStudio now repairs that setting by itself
+
 ## 0.3.2 (beta)
 
 - Update xtool button, so a future xtool fix for the Apple login (-29004) is one click away

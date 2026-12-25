@@ -8,7 +8,8 @@ from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPixmap, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .. import theme
@@ -215,6 +216,18 @@ class ConsolePanel(QFrame):
         self.answer.clear()
 
 
+class ComboBox(QComboBox):
+    """Scrolling the page must not change a setting that happens to be under the mouse."""
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
+
+
+class SpinBox(QSpinBox):
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
+
+
 class SetupRow(QFrame):
     """One line of the setup checklist."""
 
@@ -242,7 +255,7 @@ class SetupRow(QFrame):
 
     def set_status(self, state: str, detail: str, buttons: list[QPushButton]) -> None:
         self.icon.setPixmap(icon_pixmap(state, self.COLORS[state], 24))
-        self.detail.setText(detail if state in ("ok", "checking") else f"{detail}. {self.why}")
+        self.detail.setText(f"{detail}. {self.why}" if state == "missing" else detail)
         while self.actions.count():
             w = self.actions.takeAt(0).widget()
             w.hide()
