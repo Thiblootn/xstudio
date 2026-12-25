@@ -155,3 +155,31 @@ def test_scrolling_does_not_change_settings(window):
         QApplication.sendEvent(window.settings.mode, QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, y),
                                                                Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
     assert window.cfg["exec_mode"] == before
+
+
+def test_the_app_is_confirmed_on_the_phone(window, qtbot_loop, monkeypatch):
+    from xstudio import phone
+    now = [phone.App("com.example.demo", "/old")]
+    monkeypatch.setattr(phone, "look", lambda _id: [phone.Phone("u", "My iPhone", now[0])])
+    window.build.watch_timer.setInterval(50)
+    window.build._to_phone()
+    qtbot_loop(lambda: window.build.result.isVisible() and "previous copy" in window.build.live_text.text())
+    assert window.build.steps.isVisible()
+    now[0] = phone.App("com.example.demo", "/new")
+    qtbot_loop(lambda: "Installed on My iPhone" in window.build.live_text.text())
+    assert "is on your iPhone" in window.build.result_title.text()
+    assert not window.build.steps.isVisible() and not window.build.watch_timer.isActive()
+    window.build._build()
+    qtbot_loop(lambda: window.build.result.isVisible())
+    assert not window.build.live.isVisible()
+
+
+def test_an_unreadable_phone_changes_nothing(window, qtbot_loop, monkeypatch):
+    from xstudio import phone
+
+    def look(_id):
+        raise phone.PhoneError("x")
+    monkeypatch.setattr(phone, "look", look)
+    window.build._to_phone()
+    qtbot_loop(lambda: window.build.result.isVisible() and "cannot look" in window.build.live_text.text())
+    assert window.build.steps.isVisible()

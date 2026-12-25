@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 (beta)
+
+- **Install on iPhone** now tells you when the app is really on your iPhone. Keep the iPhone on its cable to see it
+
 ## 0.3.4 (beta)
 
 - The download buttons on the Setup page are now always visible, also for finished steps
