@@ -1,3 +1,4 @@
+import os
 import sys
 
 import pytest
@@ -183,3 +184,62 @@ def test_an_unreadable_phone_changes_nothing(window, qtbot_loop, monkeypatch):
     window.build._to_phone()
     qtbot_loop(lambda: window.build.result.isVisible() and "cannot look" in window.build.live_text.text())
     assert window.build.steps.isVisible()
+
+
+@pytest.fixture
+def usb(window, tmp_path, monkeypatch):
+    """A stand-in wsl.exe where the drive is only readable after it was mounted as root."""
+    log = tmp_path / "wsl.log"
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    wsl = folder / "wsl.exe"
+    wsl.write_text(f"""#!/bin/sh
+echo "$*" >> {log}
+case "$*" in
+  *"-u root"*) sleep ${{SLOW:-0}}; touch {tmp_path}/mounted;;
+  *) [ -f {tmp_path}/mounted ] && echo fine || {{ echo "Error: Could not read file or directory at path 'x'." >&2; exit 64; }};;
+esac
+""")
+    wsl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+    window.cfg.data.update(exec_mode="wsl", wsl_distro="Ubuntu", xtool_path="xtool")
+    return lambda: log.read_text() if log.exists() else ""
+
+
+def finish(window, qtbot_loop):
+    codes = []
+    window.ctx.runner.finished.connect(codes.append)
+    return codes, lambda: qtbot_loop(lambda: codes)
+
+
+def test_a_usb_drive_is_connected_first(window, qtbot_loop, usb):
+    codes, wait = finish(window, qtbot_loop)
+    assert window.ctx.runner.run(["sdk", "install", "/mnt/e/Tools/Xcode.xip"])
+    assert window.ctx.runner.is_running()
+    wait()
+    assert codes == [0]
+    assert "mount -t drvfs E: /mnt/e" in usb() and usb().index("-u root") < usb().index("sdk install")
+
+
+def test_the_c_drive_needs_no_root(window, qtbot_loop, usb):
+    codes, wait = finish(window, qtbot_loop)
+    window.ctx.runner.run(["sdk", "install", "/mnt/c/Xcode.xip"])
+    wait()
+    assert codes == [64] and "root" not in usb()
+
+
+def test_new_project_on_a_usb_drive(window, qtbot_loop, usb):
+    done = []
+    window.ctx.capture(["new", "Demo"], "E:\\Apps", lambda code, text: done.append((code, text.strip())))
+    qtbot_loop(lambda: done)
+    assert done == [(0, "fine")]
+
+
+def test_stop_while_the_drive_is_being_connected(window, qtbot_loop, usb, monkeypatch):
+    monkeypatch.setenv("SLOW", "5")
+    codes, wait = finish(window, qtbot_loop)
+    window.ctx.runner.run(["sdk", "install", "/mnt/e/Xcode.xip"])
+    qtbot_loop(lambda: usb())
+    window.ctx.runner.stop()
+    wait()
+    assert len(codes) == 1 and codes[0] != 0 and "sdk install" not in usb()

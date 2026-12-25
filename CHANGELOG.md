@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.6 (beta)
+
+- Fixed: an Xcode .xip or a project on a USB drive failed with *Could not read file or directory*. XStudio now connects that drive to WSL by itself
+- Fixed: installing or updating xtool failed when XStudio itself was on such a drive
+- Fixed: *You don't have permission* / *Operation not permitted* at the end of a build. On PCs where Linux may not set permissions on the Windows drive, XStudio builds in a Linux folder and puts the finished .ipa in your project
+- If a drive still cannot be read, XStudio says so and tells you what to do
+
 ## 0.3.5 (beta)
 
 - **Install on iPhone** now tells you when the app is really on your iPhone. Keep the iPhone on its cable to see it

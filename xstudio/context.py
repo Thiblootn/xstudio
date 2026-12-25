@@ -27,7 +27,11 @@ class AppContext(QObject):
     def capture(self, xtool_args: list[str], cwd: Optional[str], on_done) -> None:
         """Run an xtool command silently; on_done(code, text) gets the full output."""
         program, args, native_cwd = self.runner._wrap(xtool_args, cwd)
-        self.capture_raw(program, args, on_done, native_cwd)
+        mount = self.runner.mount(cwd, *xtool_args)
+        if mount:
+            self.capture_raw(*mount, lambda _c, _t: self.capture_raw(program, args, on_done, native_cwd))
+        else:
+            self.capture_raw(program, args, on_done, native_cwd)
 
     def capture_shell(self, script: str, on_done) -> None:
         """Run a shell script on the Linux side."""

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess
 
 from .config import Config
-from .runner import win_to_wsl_path
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 
@@ -32,14 +32,18 @@ def linux(cfg: Config, command: str) -> bool:
     return _started(QProcess.startDetached("x-terminal-emulator", ["-e", "bash", "-lc", inner]))
 
 
+def linux_script(cfg: Config, name: str) -> bool:
+    """The script travels inside the command, because WSL may not see the drive XStudio is on."""
+    code = base64.b64encode((ASSETS / name).read_bytes()).decode()
+    return linux(cfg, f"echo {code} | base64 -d > /tmp/xstudio-{name} && bash /tmp/xstudio-{name}")
+
+
 def update_xtool(cfg: Config) -> bool:
-    script = win_to_wsl_path(str(ASSETS / "update-xtool.sh")).replace("'", "'\\''")
-    return linux(cfg, f"bash '{script}'")
+    return linux_script(cfg, "update-xtool.sh")
 
 
 def install_toolchain(cfg: Config) -> bool:
-    script = win_to_wsl_path(str(ASSETS / "install-xtool.sh")).replace("'", "'\\''")
-    return linux(cfg, f"bash '{script}'")
+    return linux_script(cfg, "install-xtool.sh")
 
 
 def windows(command: list[str]) -> bool:
