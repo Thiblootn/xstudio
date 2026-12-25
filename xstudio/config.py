@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shlex
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -69,6 +71,16 @@ def _config_dir() -> Path:
     return p
 
 
+def linux_side_works(cfg, platform: str = sys.platform) -> bool:
+    """False for settings that cannot work on Windows, where xtool only runs inside something else."""
+    if not platform.startswith("win") or cfg["exec_mode"] == "wsl":
+        return True
+    try:
+        return cfg["exec_mode"] == "custom" and bool(shlex.split(cfg["exec_custom_prefix"]))
+    except ValueError:  # unbalanced quotes
+        return False
+
+
 CONFIG_PATH = _config_dir() / "settings.json"
 
 
@@ -99,6 +111,8 @@ class Config:
         except Exception:
             # Corrupt config -> fall back to defaults, never crash on start.
             cfg.data = copy.deepcopy(DEFAULTS)
+        if not linux_side_works(cfg):
+            cfg["exec_mode"] = "wsl"
         return cfg
 
     def save(self) -> None:

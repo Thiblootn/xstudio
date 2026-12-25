@@ -99,3 +99,49 @@ def test_xtool_row_offers_an_update(window):
     labels = [window.home.rows["xtool"].actions.itemAt(i).widget().text()
               for i in range(window.home.rows["xtool"].actions.count())]
     assert any("Update xtool" in t for t in labels)
+
+
+def buttons(window, step):
+    row = window.home.rows[step].actions
+    return [row.itemAt(i).widget().text() for i in range(row.count())]
+
+
+def test_every_missing_part_can_be_installed(window, monkeypatch):
+    window.go(0)
+    called = []
+    for name in ("_install_wsl", "_install_tools", "_xcode", "_itunes", "_altserver"):
+        monkeypatch.setattr(window.home, name, lambda n=name: called.append(n))
+    for step in STEPS:
+        window.home._status(step, Status("missing", "Not installed"))
+    for step in STEPS:
+        assert window.home.btn_next.isVisible()
+        window.home.btn_next.click()
+        window.home._status("wsl", window.home.states["wsl"])
+        assert buttons(window, step), step
+        window.home._status(step, Status("ok", "Installed"))
+    assert called == ["_install_wsl", "_install_tools", "_xcode", "_itunes", "_altserver"]
+    assert not window.home.btn_next.isVisible() and not buttons(window, "altserver")
+    window.home.btn_all.click()
+    assert all(buttons(window, step) for step in STEPS)
+    assert "Update xtool" in buttons(window, "xtool")
+
+
+def test_wrong_linux_side_has_a_way_back(window, monkeypatch):
+    monkeypatch.setattr("xstudio.ui.pages.linux_side_works", lambda c: c["exec_mode"] == "wsl")
+    monkeypatch.setattr(window.home, "check", lambda: None)
+    window.home._status("wsl", Status("broken", "XStudio is not set to use it"))
+    assert buttons(window, "wsl") == ["Use WSL"]
+    window.home.btn_next.click()
+    assert window.cfg["exec_mode"] == "wsl" and window.settings.mode.currentText() == "wsl"
+
+
+def test_scrolling_does_not_change_settings(window):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+    window.go(4)
+    before = window.cfg["exec_mode"]
+    for y in (-120, 120):
+        QApplication.sendEvent(window.settings.mode, QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, y),
+                                                               Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    assert window.cfg["exec_mode"] == before

@@ -8,20 +8,20 @@ import re
 from PySide6.QtCore import QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QColorDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .. import __version__, deploy, environment, terminal, xtool
-from ..config import DEFAULTS
+from ..config import DEFAULTS, linux_side_works
 from ..context import AppContext
 from ..environment import BROKEN, CHECKING, MISSING, OK, Status
-from .widgets import ClickCard, Page, SetupRow, button, card, label, rounded
+from .widgets import ClickCard, ComboBox, Page, SetupRow, SpinBox, button, card, label, rounded
 
 UDID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{25,40}")
 LINKS = {
     "xcode": "https://developer.apple.com/download/all/?q=Xcode",
-    "altstore": "https://altstore.io",
+    "altserver": "https://cdn.altstore.io/file/altstore/altinstaller.zip",
     "xtool": "https://xtool.sh",
 }
 
@@ -43,19 +43,28 @@ def open_url(url: str) -> None:
 class HomePage(Page):
     status_changed = Signal(int, int)  # done, total
     go_projects = Signal()
+    use_wsl = Signal()
 
     ROWS = {
-        "wsl": ("Windows Subsystem for Linux", "The iOS compiler runs inside it"),
-        "xtool": ("Swift and xtool", "They compile your app"),
-        "sdk": ("iOS SDK", "Comes from an Xcode .xip that you download from Apple"),
-        "itunes": ("iTunes", "The driver lets Windows talk to your iPhone"),
-        "altserver": ("AltServer", "Signs the app with your Apple ID and installs it"),
+        "wsl": ("Windows Subsystem for Linux", "Free part of Windows. The iOS compiler runs inside it"),
+        "xtool": ("Swift and xtool", "They compile your app. XStudio downloads and installs both"),
+        "sdk": ("iOS SDK", "Download Xcode from Apple, then choose the .xip here"),
+        "itunes": ("iTunes", "Its driver lets Windows talk to your iPhone. XStudio downloads and installs it"),
+        "altserver": ("AltServer", "Puts the app on your iPhone. Open the downloaded zip and run the setup inside"),
+    }
+    NEXT = {
+        "wsl": "Install WSL", "xtool": "Install Swift and xtool", "sdk": "Download Xcode",
+        "itunes": "Install iTunes", "altserver": "Download AltServer",
     }
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__("Setup", "XStudio checks this PC and helps you install what is missing.")
         self.ctx = ctx
-        self.states: dict[str, Status] = {}
+        self.states = {step: Status(MISSING, "Not checked yet") for step in environment.STEPS}
+        self.show_all = False
+        self.btn_all = button("Show downloads", self._toggle_all)
+        self.btn_all.setToolTip("Show the install buttons of the finished steps too")
+        self.head.addWidget(self.btn_all, 0, Qt.AlignTop)
         self.btn_check = button("Check again", self.check)
         self.head.addWidget(self.btn_check, 0, Qt.AlignTop)
 
@@ -71,6 +80,9 @@ class HomePage(Page):
         cl.addWidget(self.hero_text)
         hl.addWidget(col, 1)
         self.btn_go = button("Open projects", self.go_projects.emit, "Primary")
+        self.btn_next = button("", self._do_next, "Primary")
+        self.btn_next.hide()
+        hl.addWidget(self.btn_next)
         hl.addWidget(self.btn_go)
         self.body.addWidget(self.hero)
 
@@ -88,35 +100,80 @@ class HomePage(Page):
         self.checker.run()
 
     def _buttons(self, step: str, state: str) -> list[QPushButton]:
-        if step == "xtool" and state == OK:
-            return [button("Update xtool", self._update_xtool)]
-        if state in (OK, CHECKING):
+        """What a step offers. Finished steps only show theirs after Show downloads."""
+        if state == CHECKING:
             return []
-        linux_ready = self.states.get("wsl", Status(MISSING)).state == OK
-        tools_ready = self.states.get("xtool", Status(MISSING)).state == OK
+        done = state == OK
+        update = [button("Update xtool", self._update_xtool)] if step == "xtool" and done else []
+        if done and not self.show_all:
+            return update
+        kind = "" if done else "Primary"
+        linux_ready = self.states["wsl"].state == OK
+        tools_ready = self.states["xtool"].state == OK
+        install = "Install again" if done else "Install"
         if step == "wsl":
-            return [button("Repair", self._repair_wsl, "Primary")] if state == BROKEN \
-                else [button("Install", self._install_wsl, "Primary")]
+            if not linux_side_works(self.ctx.cfg):
+                return [button("Use WSL", self.use_wsl.emit, kind)]
+            return [button("Repair", self._repair_wsl, kind)] if state == BROKEN \
+                else [button(install, self._install_wsl, kind)]
         if step == "xtool":
-            return [button("Install", self._install_tools, "Primary")] if linux_ready else []
+            return update + ([button(install, self._install_tools, kind)] if linux_ready else [])
         if step == "sdk":
-            return [button("Download Xcode", lambda: open_url(LINKS["xcode"]))] + (
-                [button("Choose .xip", self._install_sdk, "Primary")] if tools_ready else [])
+            return [button("Download Xcode", self._xcode)] + (
+                [button("Choose .xip", self._install_sdk, kind)] if tools_ready else [])
         if step == "itunes":
-            return [button("Install driver", self._driver, "Primary")] if state == BROKEN \
-                else [button("Install", self._itunes, "Primary")]
-        return [button("Get AltServer", lambda: open_url(LINKS["altstore"]), "Primary")]
+            return [button("Install driver", self._driver, kind)] if state == BROKEN \
+                else [button(install, self._itunes, kind)]
+        return [button("Download AltServer", self._altserver, kind)]
+
+    def _next_step(self) -> str:
+        """The first unfinished step."""
+        return next((s for s in environment.STEPS if self.states[s].state != OK), "")
+
+    def _do_next(self) -> None:
+        step = self._next_step()
+        if not step:
+            return
+        broken = self.states[step].state == BROKEN
+        if step == "wsl" and not linux_side_works(self.ctx.cfg):
+            self.use_wsl.emit()
+        elif step == "wsl" and broken:
+            self._repair_wsl()
+        elif step == "itunes" and broken:
+            self._driver()
+        else:
+            {"wsl": self._install_wsl, "xtool": self._install_tools, "sdk": self._xcode,
+             "itunes": self._itunes, "altserver": self._altserver}[step]()
+
+    def _next_label(self, step: str) -> str:
+        if step == "wsl" and not linux_side_works(self.ctx.cfg):
+            return "Use WSL"
+        if self.states[step].state == BROKEN:
+            return {"wsl": "Repair WSL", "itunes": "Install driver"}.get(step, self.NEXT[step])
+        return self.NEXT[step]
+
+    def _toggle_all(self) -> None:
+        self.show_all = not self.show_all
+        self.btn_all.setText("Hide downloads" if self.show_all else "Show downloads")
+        self._draw_rows()
+
+    def _draw_rows(self) -> None:
+        for name, st in self.states.items():
+            self.rows[name].set_status(st.state, st.detail, self._buttons(name, st.state))
 
     def _status(self, step: str, status: Status) -> None:
         self.states[step] = status
-        for name, st in self.states.items():
-            self.rows[name].set_status(st.state, st.detail, self._buttons(name, st.state))
+        self._draw_rows()
         busy = any(s.state == CHECKING for s in self.states.values())
         done = sum(s.state == OK for s in self.states.values())
         total = len(environment.STEPS)
         self.btn_check.setEnabled(not busy)
-        can_build = all(self.states.get(s, Status(MISSING)).state == OK for s in ("wsl", "xtool", "sdk"))
+        can_build = all(self.states[s].state == OK for s in ("wsl", "xtool", "sdk"))
         self.btn_go.setVisible(can_build and not busy)
+        step = "" if busy else self._next_step()
+        self.btn_next.setVisible(bool(step))
+        if step:
+            self.btn_next.setText(self._next_label(step))
         if busy:
             self.hero_title.setText("Checking this PC")
             self.hero_text.setText("This takes a few seconds.")
@@ -128,12 +185,20 @@ class HomePage(Page):
             self.hero_text.setText("Finish the last steps below to put them on your iPhone.")
         else:
             self.hero_title.setText(f"{done} of {total} steps done")
-            self.hero_text.setText("Work through the list from top to bottom, then press Check again.")
+            self.hero_text.setText("The button starts the next step. Press Check again when it is done.")
         self.status_changed.emit(-1 if busy else done, total)
 
     # actions ----------------------------------------------------------------
     def _note(self, started: bool, text: str) -> None:
         self.hero_text.setText(text if started else "That window could not be opened, or the administrator prompt was refused.")
+
+    def _xcode(self) -> None:
+        open_url(LINKS["xcode"])
+        self._note(True, "Sign in on Apple's site and download an Xcode .xip. Do not unpack it: press Choose .xip below when it is ready.")
+
+    def _altserver(self) -> None:
+        open_url(LINKS["altserver"])
+        self._note(True, "Open the downloaded zip, run the setup inside and start AltServer. Then press Check again.")
 
     def _install_wsl(self) -> None:
         self._note(terminal.elevated("cmd.exe", "/k wsl.exe --install -d Ubuntu"),
@@ -306,7 +371,7 @@ class BuildPage(Page):
         self.bundle = QLineEdit()
         self.bundle.editingFinished.connect(self._save_bundle)
         form.addWidget(self.bundle, 1)
-        self.config = QComboBox()
+        self.config = ComboBox()
         self.config.addItems(["Debug", "Release"])
         self.config.setAccessibleName("Build configuration")
         form.addWidget(self.config)
@@ -581,7 +646,7 @@ class SettingsPage(Page):
         f.addRow("", row)
 
         f = self._group("Linux side")
-        mode = QComboBox()
+        self.mode = mode = ComboBox()
         mode.addItems(["wsl", "native", "custom"])
         mode.setCurrentText(cfg["exec_mode"])
         mode.currentTextChanged.connect(lambda t: self._save("exec_mode", t))
@@ -622,7 +687,7 @@ class SettingsPage(Page):
         form.addRow("", box)
 
     def _number(self, form: QFormLayout, text: str, key: str, low: int, high: int) -> None:
-        spin = QSpinBox()
+        spin = SpinBox()
         spin.setRange(low, high)
         spin.setValue(int(self.ctx.cfg[key]))
         spin.setAccessibleName(text)

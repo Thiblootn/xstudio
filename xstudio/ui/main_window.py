@@ -111,6 +111,7 @@ class MainWindow(QWidget):
         holder.hide()
 
         self.home.go_projects.connect(lambda: self.go(1))
+        self.home.use_wsl.connect(self._use_wsl)
         self.home.status_changed.connect(self._setup_status)
         self.projects.opened.connect(lambda _p: self.go(2))
         self.build.go_projects.connect(lambda: self.go(1))
@@ -230,6 +231,10 @@ class MainWindow(QWidget):
         assets = str(ASSETS).replace("\\", "/")
         self.setStyleSheet(theme.stylesheet(self.cfg).replace("url(ASSETS/", f"url({assets}/"))
         self.cobweb.reload()
+
+    def _use_wsl(self) -> None:
+        self.settings.mode.setCurrentText("wsl")  # saves it too
+        self.home.check()
 
     def _setup_status(self, done: int, total: int) -> None:
         self.foot.setText("Checking setup" if done < 0 else "Setup complete" if done == total else f"Setup: {done} of {total} done")
